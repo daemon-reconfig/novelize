@@ -24,6 +24,10 @@ Test P2P between two tabs without the internet: open `/?p2p=local` in both tabs.
 
 ## Deploy
 
-Every push to `main` builds a static export (`next build`, with `output: 'export'`) and publishes it to the `gh-pages` branch. The site is then served at `https://<user>.github.io/<repo>/`.
+Hosted on Vercel. `next build` produces a static export in `out/`. Deploy it with:
+
+```bash
+npm run build && npx vercel deploy out --prod
+```
 
 Only share books you have the right to share.
