@@ -4,9 +4,16 @@ import * as store from '@/lib/store';
 import { Engine } from '@/lib/engine';
 import { applySettings } from '@/lib/settings';
 import { translateTexts } from '@/lib/translate';
-import { IBack, IBook, IChevDown, IChevL, IChevR, IEdit, IGlobe, IList, IMore, IType } from './Icons';
-import { ReadTab, DisplayTab, TranslateTab, MoreTab } from './SheetTabs';
+import { IBack, IChevL, IChevR, IEdit, IGlobe, IList, IMore, ISpeaker, IType } from './Icons';
+import { DisplayPanel, TranslatePanel, ListenPanel, MorePanel } from './Panels';
+import Ribbon from './Ribbon';
 import { TocModal, TermsModal } from './Modals';
+
+// "Chapter 12: The Sea of Death" -> "The Sea of Death" (the number is already shown above it)
+function shortTitle(t = '', ch) {
+  const m = t.match(/^\s*(?:chapter|chap\.?|ch\.?|episode|ep\.?)\s*(\d+)\s*[:.\-–—|]?\s*(.*)$/i);
+  return m && m[2] && +m[1] === ch + 1 ? m[2] : t;
+}
 
 export default function Reader({ id, settings, setSettings, onExit, toast, onMetaChange }) {
   const rootRef = useRef(null);
@@ -19,7 +26,7 @@ export default function Reader({ id, settings, setSettings, onExit, toast, onMet
   const [meta, setMeta] = useState(null);
   const [pos, setPos] = useState({ ch: 0, b: -1, pct: 0 });
   const [ui, setUi] = useState(false);
-  const [tab, setTab] = useState('read');
+  const [panel, setPanel] = useState(null);
   const [modal, setModal] = useState(null);
   const [trBusy, setTrBusy] = useState(null);
   const [bulk, setBulk] = useState(null);
@@ -49,6 +56,10 @@ export default function Reader({ id, settings, setSettings, onExit, toast, onMet
       }
       setBook(b);
       setMeta(m);
+      if (!m.lengths) {
+        const lengths = b.chapters.map((c) => c.blocks.reduce((a, x) => a + (x.x ? x.x.split(/\s+/).length : 0), 0));
+        store.updateMeta(id, { lengths }).then((nm) => nm && setMeta(nm));
+      }
       store.updateMeta(id, { lastRead: Date.now() });
     })();
     return () => {
@@ -170,7 +181,10 @@ export default function Reader({ id, settings, setSettings, onExit, toast, onMet
 
   useEffect(() => {
     document.body.classList.toggle('ui', ui);
-    if (!ui) setSel(null);
+    if (!ui) {
+      setSel(null);
+      setPanel(null);
+    }
   }, [ui]);
 
   /* ------------------------------- terms ------------------------------- */
@@ -341,7 +355,21 @@ export default function Reader({ id, settings, setSettings, onExit, toast, onMet
   };
 
   const chTitle = book ? engineRef.current?.chapterTitle(pos.ch) || book.chapters[pos.ch]?.title : '';
-  const coverURL = meta?.cover || null;
+  const lengths = meta?.lengths || [];
+  const chWords = lengths[pos.ch] || 0;
+  const minsLeft = Math.max(1, Math.round((chWords * (1 - (pos.frac || 0))) / 230));
+  const titleOf = (i) => engineRef.current?.chapterTitle(i) || book?.chapters[i]?.title || '';
+  const tools = [
+    ['display', 'Display', <IType key="i" />],
+    ['translate', 'Translate', <IGlobe key="i" />],
+    ['glossary', 'Glossary', <IEdit key="i" />],
+    ['listen', speaking ? 'Reading' : 'Listen', <ISpeaker key="i" />],
+    ['more', 'More', <IMore key="i" />],
+  ];
+  const pickTool = (k) => {
+    if (k === 'glossary') return setModal({ type: 'terms' });
+    setPanel((p) => (p === k ? null : k));
+  };
 
   return (
     <div ref={rootRef} className="reader">
@@ -353,12 +381,12 @@ export default function Reader({ id, settings, setSettings, onExit, toast, onMet
       <div id="dim" />
       {settings.progressBar && book && <div id="progress" style={{ width: `${Math.min(100, pos.pct || 0)}%` }} />}
 
-      {!book && <div className="empty" style={{ paddingTop: '40vh' }}>Opening…</div>}
+      {!book && <div className="opening">Opening…</div>}
 
       {(trBusy || bulk) && (
-        <div id="pill" className="ui-layer">
+        <div id="pill" className="ui-layer" role="status">
           <i className="spin" />
-          {bulk ? `Translating ${bulk.done + 1}/${bulk.total}…` : `Translating… ${Math.round((trBusy.p || 0) * 100)}%`}
+          {bulk ? `Translating chapter ${bulk.done + 1} of ${bulk.total}` : `Translating this chapter, ${Math.round((trBusy.p || 0) * 100)}%`}
         </div>
       )}
 
@@ -373,77 +401,68 @@ export default function Reader({ id, settings, setSettings, onExit, toast, onMet
             setSel(null);
           }}
         >
-          + Add as term
+          Add to glossary
         </button>
       )}
 
       <header id="topbar" className="ui-layer">
-        <button className="icon-btn" onClick={onExit} aria-label="Library">
+        <button className="round" onClick={onExit} aria-label="Back to shelf">
           <IBack />
         </button>
-        <div className="t">
-          <b>{meta?.title}</b>
-          <span>{chTitle}</span>
-        </div>
-        <button className="icon-btn" onClick={() => setModal({ type: 'toc' })} aria-label="Contents">
+        <b className="booktitle">{meta?.title}</b>
+        <button className="round" onClick={() => setModal({ type: 'toc' })} aria-label="Contents">
           <IList />
         </button>
       </header>
 
-      <div id="sheet" className="ui-layer" aria-hidden={!ui}>
-        <button className="sheet-close" onClick={() => setUi(false)} aria-label="Hide controls">
-          <IChevDown />
-        </button>
-        <div className="sheet-body">
-          {book && tab === 'read' && (
-            <ReadTab
-              pos={pos}
-              n={n}
-              meta={meta}
-              coverURL={coverURL}
-              speaking={speaking}
-              onPrev={() => engineRef.current.prevChapter()}
-              onNext={() => engineRef.current.nextChapter()}
-              onJump={(ch) => go(ch)}
-              onToc={() => setModal({ type: 'toc' })}
-              onTerms={() => setModal({ type: 'terms' })}
-              onLibrary={onExit}
-              onTts={() => (speaking ? stopTts() : startTts())}
-            />
-          )}
-          {tab === 'display' && <DisplayTab s={settings} set={setSettings} />}
-          {tab === 'translate' && <TranslateTab s={settings} set={setSettings} onPre={() => preTranslate(10)} onClear={clearTr} busy={!!bulk} />}
-          {tab === 'more' && (
-            <MoreTab
-              s={settings}
-              set={setSettings}
-              speaking={speaking}
-              onTts={() => (speaking ? stopTts() : startTts())}
-              shared={!!meta?.shared}
-              onShare={toggleShare}
-            />
-          )}
-        </div>
-        <nav className="tabs">
-          {[
-            ['read', 'Read', <IBook key="i" />],
-            ['display', 'Display', <IType key="i" />],
-            ['translate', 'Translate', <IGlobe key="i" />],
-            ['more', 'Settings', <IMore key="i" />],
-          ].map(([k, label, icon]) => (
-            <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
-              {icon}
-              {label}
-            </button>
-          ))}
-        </nav>
+      <div id="dock" className="ui-layer" aria-hidden={!ui}>
+        {panel && book && (
+          <div className="dock-panel">
+            {panel === 'display' && <DisplayPanel s={settings} set={setSettings} />}
+            {panel === 'translate' && <TranslatePanel s={settings} set={setSettings} onPre={() => preTranslate(10)} onClear={clearTr} busy={!!bulk} />}
+            {panel === 'listen' && <ListenPanel s={settings} set={setSettings} speaking={speaking} onToggle={() => (speaking ? stopTts() : startTts())} />}
+            {panel === 'more' && <MorePanel s={settings} set={setSettings} shared={!!meta?.shared} onShare={toggleShare} onLibrary={onExit} />}
+          </div>
+        )}
+        {book && (
+          <div className="dock-main">
+            <div className="dock-head">
+              <button className="round" onClick={() => engineRef.current.prevChapter()} disabled={pos.ch <= 0} aria-label="Previous chapter">
+                <IChevL />
+              </button>
+              <button className="dock-title" onClick={() => setModal({ type: 'toc' })} title="Open contents">
+                <span>
+                  Chapter {pos.ch + 1} of {n}
+                </span>
+                <b>{shortTitle(chTitle, pos.ch)}</b>
+              </button>
+              <button className="round" onClick={() => engineRef.current.nextChapter()} disabled={pos.ch >= n - 1} aria-label="Next chapter">
+                <IChevR />
+              </button>
+            </div>
+            {lengths.length > 1 && <Ribbon lengths={lengths} ch={pos.ch} frac={pos.frac || 0} titleOf={(i) => shortTitle(titleOf(i), i)} onCommit={(c) => c !== pos.ch && go(c)} />}
+            <div className="dock-meta">
+              <span>{pos.ch >= n - 1 && (pos.frac || 0) > 0.95 ? 'Last chapter' : `${minsLeft} min left in chapter`}</span>
+              <span>{Math.floor(pos.pct || 0)}% of the book</span>
+            </div>
+            <nav className="tools" aria-label="Reader tools">
+              {tools.map(([k, label, icon]) => (
+                <button key={k} className={(panel === k ? 'on' : '') + (k === 'listen' && speaking ? ' live' : '')} onClick={() => pickTool(k)} aria-expanded={panel === k}>
+                  {icon}
+                  <span>{label}</span>
+                </button>
+              ))}
+            </nav>
+          </div>
+        )}
       </div>
 
       {modal?.type === 'toc' && book && (
         <TocModal
           book={book}
           current={pos.ch}
-          titleOf={(i) => engineRef.current?.chapterTitle(i) || book.chapters[i].title}
+          lengths={lengths}
+          titleOf={titleOf}
           onPick={(i) => {
             setModal(null);
             setUi(false);
@@ -459,7 +478,7 @@ export default function Reader({ id, settings, setSettings, onExit, toast, onMet
           onSave={(t) => {
             saveTerms(t);
             setModal(null);
-            toast('Terms saved.');
+            toast('Glossary saved.');
           }}
           onClose={() => setModal(null)}
         />

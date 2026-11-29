@@ -1,15 +1,15 @@
 'use client';
 import { useMemo, useState } from 'react';
 import { Cover, fmtSize } from './Library';
-import { IDownload, IUsers } from './Icons';
-import { Seg } from './SheetTabs';
+import { IDownload } from './Icons';
+import { Seg } from './Panels';
 
 export default function Community({ comm, tick, metas, settings, setSettings, onJoin, onLeave, onDownload, onOpen }) {
   const [room, setRoom] = useState(() => localStorage.getItem('novelize.room') || '');
   const [kind, setKind] = useState(() => (localStorage.getItem('novelize.room') ? 'private' : 'public'));
   const [password, setPassword] = useState('');
   const [q, setQ] = useState('');
-  const [dl, setDl] = useState({}); // id -> progress | 'err'
+  const [dl, setDl] = useState({});
   const owned = useMemo(() => new Set(metas.map((m) => m.id)), [metas]);
   const sharedCount = metas.filter((m) => m.shared).length;
   const books = useMemo(() => (comm ? comm.listBooks() : []), [comm, tick]); // eslint-disable-line
@@ -17,43 +17,39 @@ export default function Community({ comm, tick, metas, settings, setSettings, on
 
   if (!comm) {
     return (
-      <div className="card">
-        <h3 style={{ marginTop: 0 }}>Community library</h3>
-        <p className="muted" style={{ fontSize: 14, lineHeight: 1.5 }}>
-          Swap books directly with other readers, browser-to-browser over WebRTC. There is no server and no upload: you choose which books to share, and people in the same room
-          download them straight from your device while you have the app open.
+      <section className="join">
+        <h1>Borrow books from other readers.</h1>
+        <p>
+          People here lend books straight from their own browser to yours. No server keeps a copy. You choose which of your books to lend, and they can only be
+          borrowed while you have Novelize open.
         </p>
-        <div className="field">
-          <div className="lbl">
-            <span>Your display name</span>
-          </div>
+        <label className="field">
+          <span>Name other readers see</span>
           <input className="inp" maxLength={32} placeholder="Anonymous reader" value={settings.nick} onChange={(e) => setSettings({ nick: e.target.value })} />
-        </div>
-        <div className="field">
-          <div className="lbl">
-            <span>Room</span>
-          </div>
-          <Seg
-            value={kind}
-            onChange={setKind}
-            options={[
-              ['public', 'Public library'],
-              ['private', 'Private room'],
-            ]}
-          />
-        </div>
+        </label>
+        <Seg
+          label="Room"
+          value={kind}
+          onChange={setKind}
+          options={[
+            ['public', 'Everyone'],
+            ['private', 'Private room'],
+          ]}
+        />
         {kind === 'private' && (
-          <>
-            <div className="field">
-              <input className="inp" placeholder="Room name (share it with friends)" value={room} onChange={(e) => setRoom(e.target.value)} />
-            </div>
-            <div className="field">
-              <input className="inp" type="password" placeholder="Password (optional, encrypts the room)" value={password} onChange={(e) => setPassword(e.target.value)} />
-            </div>
-          </>
+          <div className="pair">
+            <label className="field">
+              <span>Room name</span>
+              <input className="inp" placeholder="Share this with friends" value={room} onChange={(e) => setRoom(e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Password, optional</span>
+              <input className="inp" type="password" placeholder="Encrypts the room" value={password} onChange={(e) => setPassword(e.target.value)} />
+            </label>
+          </div>
         )}
         <button
-          className="btn primary block"
+          className="btn lamp"
           disabled={kind === 'private' && !room.trim()}
           onClick={() => {
             if (kind === 'private') localStorage.setItem('novelize.room', room.trim());
@@ -61,103 +57,94 @@ export default function Community({ comm, tick, metas, settings, setSettings, on
             onJoin({ room: kind === 'private' ? room.trim() : 'public', password: kind === 'private' ? password : '' });
           }}
         >
-          <IUsers /> Go online
+          Join {kind === 'private' ? 'room' : 'the community'}
         </button>
-        <p className="note">
-          You’re sharing {sharedCount} book{sharedCount === 1 ? '' : 's'}. Toggle sharing with the share icon in your library. Only share books you have the right to share.
+        <p className="hint">
+          {sharedCount ? `You’re lending ${sharedCount} book${sharedCount === 1 ? '' : 's'}.` : 'You aren’t lending any books yet.'} Turn lending on or off from a book’s menu on your
+          shelf. Only lend books you have the right to share.
         </p>
-      </div>
+      </section>
     );
   }
 
   const peers = comm.peerCount();
+  const where = comm.o.room === 'public' ? 'the community' : `room “${comm.o.room}”`;
   return (
     <>
-      <div className="card">
-        <div className="row">
-          <span className={'status-dot ' + comm.status} />
-          <b style={{ flex: 1 }}>
-            {comm.status === 'online' ? 'Online' : comm.status === 'connecting' ? 'Connecting…' : 'Offline'} · {comm.o.room === 'public' ? 'Public library' : `Room “${comm.o.room}”`}
-          </b>
-          <button className="btn sm" onClick={onLeave}>
-            Leave
-          </button>
-        </div>
-        <p className="note">
-          {peers} other reader{peers === 1 ? '' : 's'} here · you share {sharedCount} book{sharedCount === 1 ? '' : 's'}
-          {comm.uploads ? ` · served ${comm.uploads} chunks` : ''}
-          {comm.error ? ` · ${comm.error}` : ''}
+      <div className="presence">
+        <span className={'dot ' + comm.status} />
+        <p>
+          {comm.status === 'connecting' && `Looking for readers in ${where}…`}
+          {comm.status === 'online' && `${peers ? `${peers} other reader${peers === 1 ? '' : 's'}` : 'No one else'} in ${where} right now.`}
+          {comm.status === 'error' && `Couldn’t join ${where}. ${comm.error}`}
+          {comm.status === 'online' && comm.error && ` ${comm.error}`}
+          {comm.uploads ? ` You’ve lent ${comm.uploads} pieces of books so far.` : ''}
         </p>
+        <button className="btn sm" onClick={onLeave}>
+          Leave
+        </button>
       </div>
 
-      <h2>
-        <span>Available now · {books.length}</span>
-      </h2>
-      {books.length > 4 && <input className="inp" placeholder="Search shared books" value={q} onChange={(e) => setQ(e.target.value)} style={{ marginBottom: 10 }} />}
+      <div className="shelf-head">
+        <h2>
+          Available now <span>{books.length}</span>
+        </h2>
+        {books.length > 6 && <input className="inp search-inline" placeholder="Search titles" value={q} onChange={(e) => setQ(e.target.value)} />}
+      </div>
+
       {!books.length && (
-        <div className="empty">
-          {comm.status === 'online'
-            ? 'Nobody else is sharing books right now. Leave this tab open and they will show up as readers join.'
-            : 'Looking for peers…'}
-        </div>
+        <p className="quiet-empty">
+          {comm.status === 'online' ? 'Nobody is lending books at the moment. Keep this page open; titles appear as readers join.' : 'Connecting to other readers…'}
+        </p>
       )}
-      <div className="books">
+
+      <div className="shelf">
         {filtered.map((b) => {
           const have = owned.has(b.id);
           const st = dl[b.id];
+          const busy = typeof st === 'number';
           return (
-            <div key={b.id} className="book" style={{ cursor: 'default' }}>
-              <Cover src={b.thumb} title={b.title} />
-              <div className="info">
-                <div className="title">{b.title}</div>
-                {b.author && <div className="author">{b.author}</div>}
-                <div className="sub">
-                  <span className="chip">{(b.type || '').toUpperCase()}</span>
-                  <span>{b.chapters} ch</span>
-                  <span>{fmtSize(b.size)}</span>
-                  <span className="chip ok">
-                    {b.sources.length} peer{b.sources.length === 1 ? '' : 's'}
-                  </span>
-                </div>
-                <div className="muted" style={{ fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  from {b.sources.map((s) => s.name).join(', ')}
-                </div>
-                {typeof st === 'number' && (
-                  <div className="bar">
+            <div key={b.id} className="tile">
+              <div className="tile-open as-div">
+                <Cover src={b.thumb} title={b.title} author={b.author} />
+                {busy && (
+                  <span className="tile-bar">
                     <i style={{ width: `${st * 100}%` }} />
-                  </div>
+                  </span>
                 )}
               </div>
-              <div className="actions" style={{ justifyContent: 'center' }}>
-                {have ? (
-                  <button className="btn sm" onClick={() => onOpen(b.id)}>
-                    Read
-                  </button>
-                ) : (
-                  <button
-                    className="btn sm primary"
-                    disabled={typeof st === 'number'}
-                    onClick={async () => {
-                      setDl((d) => ({ ...d, [b.id]: 0 }));
-                      const ok = await onDownload(b.id, (p) => setDl((d) => ({ ...d, [b.id]: p })));
-                      setDl((d) => {
-                        const n = { ...d };
-                        delete n[b.id];
-                        return n;
-                      });
-                      return ok;
-                    }}
-                  >
-                    <IDownload /> {typeof st === 'number' ? Math.round(st * 100) + '%' : 'Get'}
-                  </button>
-                )}
+              <div className="tile-title">{b.title}</div>
+              <div className="tile-sub">
+                {fmtSize(b.size)}, lent by {b.sources.length > 1 ? `${b.sources.length} readers` : b.sources[0].name}
               </div>
+              {have ? (
+                <button className="btn sm" onClick={() => onOpen(b.id)}>
+                  Open
+                </button>
+              ) : (
+                <button
+                  className="btn sm lamp"
+                  disabled={busy}
+                  onClick={async () => {
+                    setDl((d) => ({ ...d, [b.id]: 0 }));
+                    await onDownload(b.id, (p) => setDl((d) => ({ ...d, [b.id]: p })));
+                    setDl((d) => {
+                      const n = { ...d };
+                      delete n[b.id];
+                      return n;
+                    });
+                  }}
+                >
+                  <IDownload /> {busy ? `Borrowing ${Math.round(st * 100)}%` : 'Borrow'}
+                </button>
+              )}
             </div>
           );
         })}
       </div>
-      <p className="note mt">
-        Books travel peer-to-peer over encrypted WebRTC; public Nostr relays are only used so browsers can find each other. Every download is checked against the book’s content hash.
+      <p className="hint">
+        Books travel directly between browsers over an encrypted WebRTC connection. Public Nostr relays only help readers find each other. Each book is checked against its
+        fingerprint before it lands on your shelf.
       </p>
     </>
   );

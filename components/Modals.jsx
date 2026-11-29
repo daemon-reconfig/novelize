@@ -2,12 +2,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { IPlus, ISearch, ITrash, IX } from './Icons';
 
-function Modal({ title, onClose, children, actions }) {
+function Modal({ title, sub, onClose, children, actions }) {
   return (
     <div className="modal-wrap ui-layer" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal" role="dialog" aria-label={title}>
         <header>
-          <h3>{title}</h3>
+          <h3>
+            {title}
+            {sub && <small>{sub}</small>}
+          </h3>
           {actions}
           <button className="icon-btn" onClick={onClose} aria-label="Close">
             <IX />
@@ -19,7 +22,7 @@ function Modal({ title, onClose, children, actions }) {
   );
 }
 
-export function TocModal({ book, current, titleOf, onPick, onClose }) {
+export function TocModal({ book, current, lengths = [], titleOf, onPick, onClose }) {
   const [q, setQ] = useState('');
   const curRef = useRef(null);
   const items = useMemo(() => {
@@ -32,18 +35,17 @@ export function TocModal({ book, current, titleOf, onPick, onClose }) {
     curRef.current?.scrollIntoView({ block: 'center' });
   }, []);
   return (
-    <Modal title={`Contents · ${book.chapters.length}`} onClose={onClose}>
-      <div style={{ padding: '10px 14px 0' }}>
-        <div className="row">
-          <ISearch />
-          <input className="inp" placeholder="Search chapters or type a number" value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
+    <Modal title="Contents" sub={`${book.chapters.length} chapters`} onClose={onClose}>
+      <div className="search">
+        <ISearch />
+        <input placeholder="Find a chapter by name or number" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       <div className="body">
         {items.map((x) => (
-          <button key={x.i} ref={x.i === current ? curRef : null} className={'toc-item' + (x.i === current ? ' on' : '')} onClick={() => onPick(x.i)}>
+          <button key={x.i} ref={x.i === current ? curRef : null} className={'toc-item' + (x.i === current ? ' on' : x.i < current ? ' done' : '')} onClick={() => onPick(x.i)}>
             <span className="n">{x.i + 1}</span>
-            <span>{x.title}</span>
+            <span className="t">{x.title}</span>
+            {lengths[x.i] ? <span className="m">{Math.max(1, Math.round(lengths[x.i] / 230))} min</span> : null}
           </button>
         ))}
         {!items.length && <div className="empty">No chapters match.</div>}
@@ -83,18 +85,18 @@ export function TermsModal({ terms, add, onSave, onClose }) {
     }
   };
   return (
-    <Modal title="Terms" onClose={onClose}>
+    <Modal title="Glossary" sub="Applies to this book" onClose={onClose}>
       <div className="body">
-        <p className="note" style={{ marginTop: 0, marginBottom: 12 }}>
-          Replace and highlight names or words everywhere in this book — handy for fixing machine-translated names. Leave “to” empty to only highlight.
+        <p className="note" style={{ marginTop: 0, marginBottom: 14 }}>
+          Every word on the left is replaced by the word on the right, everywhere in the book. Useful for fixing names that machine translation gets wrong. Leave the right side empty to only emphasise the word.
         </p>
         {rows.map((r, i) => (
           <div className="term-row" key={i}>
-            <input className="inp" placeholder="Find" value={r.from} onChange={(e) => upd(i, { from: e.target.value })} autoFocus={i === 0 && !!add} />
+            <input className="inp" placeholder="In the text" value={r.from} onChange={(e) => upd(i, { from: e.target.value })} autoFocus={i === 0 && !!add} />
             <span className="muted" style={{ textAlign: 'center' }}>
               →
             </span>
-            <input className="inp" placeholder="Replace with" value={r.to} onChange={(e) => upd(i, { to: e.target.value })} />
+            <input className="inp" placeholder="Show as" value={r.to} onChange={(e) => upd(i, { to: e.target.value })} />
             <input type="checkbox" className="switch" checked={r.on !== false} onChange={(e) => upd(i, { on: e.target.checked })} aria-label="Enabled" />
             <button className="icon-btn" onClick={() => setRows((rs) => rs.filter((_, k) => k !== i))} aria-label="Remove">
               <ITrash />
@@ -103,7 +105,7 @@ export function TermsModal({ terms, add, onSave, onClose }) {
         ))}
         <div className="row mt" style={{ flexWrap: 'wrap' }}>
           <button className="btn sm" onClick={() => setRows((rs) => [...rs, { from: '', to: '', on: true }])}>
-            <IPlus /> Add
+            <IPlus /> New word
           </button>
           <button className="btn sm" onClick={() => fileRef.current.click()}>
             Import
@@ -113,8 +115,8 @@ export function TermsModal({ terms, add, onSave, onClose }) {
           </button>
           <input ref={fileRef} type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files[0] && importJSON(e.target.files[0])} />
           <div style={{ flex: 1 }} />
-          <button className="btn primary" onClick={() => onSave(rows.filter((r) => r.from.trim()).map((r) => ({ from: r.from.trim(), to: r.to.trim(), on: r.on !== false })))}>
-            Save terms
+          <button className="btn lamp" onClick={() => onSave(rows.filter((r) => r.from.trim()).map((r) => ({ from: r.from.trim(), to: r.to.trim(), on: r.on !== false })))}>
+            Save glossary
           </button>
         </div>
       </div>

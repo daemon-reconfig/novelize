@@ -27,3 +27,12 @@ export const IPlus = () => <P d={<path d="M12 5v14M5 12h14" />} />;
 export const ISpeaker = () => <P d={<><path d="M11 5 6 9H2v6h4l5 4z" /><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" /></>} />;
 export const ISearch = () => <P d={<><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></>} />;
 export const IMax = () => <P d={<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3" />} />;
+export const IDots = () => <P d={<><circle cx="5" cy="12" r="1.4" fill="currentColor" /><circle cx="12" cy="12" r="1.4" fill="currentColor" /><circle cx="19" cy="12" r="1.4" fill="currentColor" /></>} />;
+export const ILogo = () => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="2" y="10" width="3" height="10" rx="1.5" fill="currentColor" opacity=".55" />
+    <rect x="7" y="5" width="3" height="15" rx="1.5" fill="currentColor" opacity=".55" />
+    <rect x="12" y="8" width="3" height="12" rx="1.5" fill="var(--lamp)" />
+    <rect x="17" y="3" width="3" height="17" rx="1.5" fill="currentColor" opacity=".25" />
+  </svg>
+);

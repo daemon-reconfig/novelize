@@ -7,7 +7,7 @@ import { Community as CommunityNet } from '@/lib/p2p';
 import Library from './Library';
 import Community from './Community';
 import Reader from './Reader';
-import { IBook, IUsers } from './Icons';
+import { ILogo } from './Icons';
 
 function parseHash() {
   const h = location.hash.replace(/^#\/?/, '');
@@ -63,19 +63,20 @@ export default function App() {
     async (file, extra = {}) => {
       const type = detectType(file);
       if (!type) {
-        toast(`Can't open “${file.name}”. Use PDF, EPUB, TXT or HTML.`);
+        toast(`“${file.name}” isn’t a PDF, EPUB, TXT or HTML file.`);
         return null;
       }
       setLoading({ name: file.name, p: 0, msg: 'Checking…' });
       try {
         const id = await hashFile(file);
         if (await store.get('meta', id)) {
-          toast(`“${file.name}” is already in your library.`);
+          toast(`“${file.name}” is already on your shelf.`);
           return id;
         }
         const book = await parseFile(file, (p, msg) => setLoading({ name: file.name, p, msg }));
         const thumb = await makeThumb(book.cover);
-        const words = book.chapters.reduce((a, c) => a + c.blocks.reduce((x, b) => x + (b.x ? b.x.split(/\s+/).length : 0), 0), 0);
+        const lengths = book.chapters.map((c) => c.blocks.reduce((x, b) => x + (b.x ? b.x.split(/\s+/).length : 0), 0));
+        const words = lengths.reduce((a, b) => a + b, 0);
         await store.put('books', id, { id, chapters: book.chapters, images: book.images, file, fileName: file.name, fileType: file.type });
         await store.put('meta', id, {
           id,
@@ -85,6 +86,7 @@ export default function App() {
           type,
           size: file.size,
           words,
+          lengths,
           chapterCount: book.chapters.length,
           added: Date.now(),
           lastRead: 0,
@@ -155,7 +157,7 @@ export default function App() {
       const file = await commRef.current.download(id, onProgress);
       const got = await importFile(file, { from: 'p2p' });
       await refresh();
-      if (got) toast(`Downloaded “${file.name}”.`);
+      if (got) toast(`“${file.name}” is on your shelf.`);
       return true;
     } catch (e) {
       toast(e?.message || String(e));
@@ -166,12 +168,42 @@ export default function App() {
   const toggleShare = async (id) => {
     const m = await store.updateMeta(id, (m) => ({ shared: !m.shared }));
     await refresh();
-    toast(m.shared ? `Sharing “${m.title}” with the community.` : `Stopped sharing “${m.title}”.`);
+    toast(m.shared ? `Lending “${m.title}” to the community.` : `Stopped lending “${m.title}”.`);
   };
   const del = async (id) => {
     await store.deleteBook(id);
     await refresh();
   };
+
+  /* ------------------------------ drop anywhere ------------------------------ */
+  const [dragging, setDragging] = useState(false);
+  useEffect(() => {
+    if (route.view === 'read') return;
+    let depth = 0;
+    const has = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+    const enter = (e) => has(e) && (depth++, setDragging(true));
+    const leave = (e) => has(e) && --depth <= 0 && ((depth = 0), setDragging(false));
+    const over = (e) => has(e) && e.preventDefault();
+    const drop = (e) => {
+      if (!has(e)) return;
+      e.preventDefault();
+      depth = 0;
+      setDragging(false);
+      if (e.dataTransfer.files.length) onFilesRef.current([...e.dataTransfer.files]);
+    };
+    addEventListener('dragenter', enter);
+    addEventListener('dragleave', leave);
+    addEventListener('dragover', over);
+    addEventListener('drop', drop);
+    return () => {
+      removeEventListener('dragenter', enter);
+      removeEventListener('dragleave', leave);
+      removeEventListener('dragover', over);
+      removeEventListener('drop', drop);
+    };
+  }, [route.view]);
+  const onFilesRef = useRef(null);
+  onFilesRef.current = onFiles;
 
   /* ------------------------------ render ------------------------------ */
   useEffect(() => {
@@ -191,24 +223,21 @@ export default function App() {
         <Reader key={route.id} id={route.id} settings={settings} setSettings={setSettings} onExit={() => nav('/')} toast={toast} onMetaChange={refresh} />
       ) : (
         <div className="lib">
-          <div className="lib-head">
-            <div className="brand">
-              <i>N</i>Novelize
-            </div>
-            {comm && (
-              <span className="chip ok" title="Community status">
-                <span className={'status-dot ' + comm.status} /> {comm.peerCount()} online
-              </span>
-            )}
-          </div>
-          <div className="navtabs">
-            <button className={route.view === 'library' ? 'on' : ''} onClick={() => nav('/')}>
-              <IBook /> Library
-            </button>
-            <button className={route.view === 'community' ? 'on' : ''} onClick={() => nav('/community')}>
-              <IUsers /> Community
-            </button>
-          </div>
+          <header className="masthead">
+            <a className="wordmark" href="#/" aria-label="Novelize, your shelf">
+              <ILogo />
+              Novelize
+            </a>
+            <nav className="views" aria-label="Sections">
+              <a href="#/" className={route.view === 'library' ? 'on' : ''} aria-current={route.view === 'library' ? 'page' : undefined}>
+                Shelf
+              </a>
+              <a href="#/community" className={route.view === 'community' ? 'on' : ''} aria-current={route.view === 'community' ? 'page' : undefined}>
+                Community
+                {comm && <span className={'dot ' + comm.status} title={comm.status === 'online' ? 'You are online' : comm.status} />}
+              </a>
+            </nav>
+          </header>
           {route.view === 'community' ? (
             <Community
               comm={comm}
@@ -230,11 +259,21 @@ export default function App() {
               onDelete={del}
               onToggleShare={toggleShare}
               communityOn={!!comm}
+              onCommunity={() => nav('/community')}
             />
           )}
         </div>
       )}
-      {toastMsg && <div className="toast">{toastMsg}</div>}
+      {dragging && (
+        <div className="dropzone" aria-hidden="true">
+          <p>Drop to add to your shelf</p>
+        </div>
+      )}
+      {toastMsg && (
+        <div className="toast" role="status">
+          {toastMsg}
+        </div>
+      )}
     </>
   );
 }
