@@ -2,7 +2,8 @@
 import { useEffect, useRef, useState } from 'react';
 import * as store from '@/lib/store';
 import Ribbon from './Ribbon';
-import { IDots, IPlus, IShare, ITrash } from './Icons';
+import { IDots, IPlus, IShare, ITrash, ILink, ICloud, IRefresh, IX } from './Icons';
+import { sourceLabel } from '@/lib/remote';
 
 export function fmtSize(b) {
   if (!b && b !== 0) return '';
@@ -52,7 +53,7 @@ export function AddButton({ onFiles, className = 'btn', children = 'Add a book' 
   );
 }
 
-function BookMenu({ m, onToggleShare, onDelete, onClose }) {
+function BookMenu({ m, onToggleShare, onDelete, onFreeUp, onClose }) {
   const [sure, setSure] = useState(false);
   const ref = useRef(null);
   useEffect(() => {
@@ -62,9 +63,16 @@ function BookMenu({ m, onToggleShare, onDelete, onClose }) {
   }, [onClose]);
   return (
     <div className="menu" ref={ref} role="menu">
-      <button role="menuitem" onClick={() => (onToggleShare(m.id), onClose())}>
-        <IShare /> {m.shared ? 'Stop sharing' : 'Share with the community'}
-      </button>
+      {m.fetched !== false && (
+        <button role="menuitem" onClick={() => (onToggleShare(m.id), onClose())}>
+          <IShare /> {m.shared ? 'Stop sharing' : 'Share with the community'}
+        </button>
+      )}
+      {m.remote && m.fetched && (
+        <button role="menuitem" onClick={() => (onFreeUp(m.id), onClose())}>
+          <ICloud /> Free up space (keep in {sourceLabel(m.remote.kind)})
+        </button>
+      )}
       <button role="menuitem" className="danger" onClick={() => (sure ? (onDelete(m.id), onClose()) : setSure(true))}>
         <ITrash /> {sure ? 'Tap again to remove' : 'Remove from shelf'}
       </button>
@@ -72,7 +80,57 @@ function BookMenu({ m, onToggleShare, onDelete, onClose }) {
   );
 }
 
-export default function Library({ metas, loading, onFiles, onOpen, onDelete, onToggleShare, communityOn, onCommunity }) {
+function LinkSheet({ linking, setLinking, onLink, onClose }) {
+  const [url, setUrl] = useState('');
+  const busy = linking && !linking.error;
+  return (
+    <div className="modal-wrap ui-layer" onClick={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <div className="modal" role="dialog" aria-label="Link a folder">
+        <header>
+          <h3>Link a folder</h3>
+          <button className="icon-btn" onClick={onClose} aria-label="Close" disabled={busy}>
+            <IX />
+          </button>
+        </header>
+        <div className="body link-body">
+          <p className="note">
+            Paste a Google Drive or MEGA link to a folder of books. They show up on your shelf right away. Each book is only fetched, from {''}
+            the folder straight to this device, the first time you open it.
+          </p>
+          <form
+            className="link-form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (await onLink(url)) onClose();
+            }}
+          >
+            <input className="inp" autoFocus inputMode="url" placeholder="https://drive.google.com/drive/folders/…" value={url} onChange={(e) => (setUrl(e.target.value), linking?.error && setLinking(null))} disabled={busy} />
+            <button className="btn lamp" disabled={!url.trim() || busy}>
+              {busy ? 'Reading…' : 'Link folder'}
+            </button>
+          </form>
+          {busy && (
+            <p className="status-line">
+              <i className="spin" /> {linking.msg}
+            </p>
+          )}
+          {linking?.error && <p className="error-line">{linking.error}</p>}
+          <ul className="howto">
+            <li>
+              <b>Google Drive:</b> the folder must be shared as “Anyone with the link”. Subfolders are included.
+            </li>
+            <li>
+              <b>MEGA:</b> use the full folder link, including the key after the #. Files are decrypted on this device.
+            </li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function Library({ metas, loading, onFiles, onOpen, onDelete, onToggleShare, communityOn, onCommunity, sources = [], linking, setLinking, onLink, onSync, onUnlink, onFreeUp }) {
+  const [linkOpen, setLinkOpen] = useState(false);
   const [menu, setMenu] = useState(null);
   const [usage, setUsage] = useState(null);
   useEffect(() => {
@@ -88,10 +146,14 @@ export default function Library({ metas, loading, onFiles, onOpen, onDelete, onT
         <p>Add a PDF or EPUB and it becomes clean, scrollable text you can restyle, translate and listen to. Files never leave this device unless you choose to share them.</p>
         <div className="row">
           <AddButton onFiles={onFiles} className="btn lamp" />
-          <button className="btn" onClick={onCommunity}>
+          <button className="btn" onClick={() => setLinkOpen(true)}>
+            <ILink /> Link Drive or MEGA folder
+          </button>
+          <button className="btn quiet" onClick={onCommunity}>
             Browse the community
           </button>
         </div>
+        {linkOpen && <LinkSheet linking={linking} setLinking={setLinking} onLink={onLink} onClose={() => (setLinkOpen(false), setLinking(null))} />}
         <p className="hint">You can also drop files anywhere on this page.</p>
       </section>
     );
@@ -123,8 +185,41 @@ export default function Library({ metas, loading, onFiles, onOpen, onDelete, onT
         <h2>
           Shelf <span>{metas.length}</span>
         </h2>
-        <AddButton onFiles={onFiles} />
+        <div className="row">
+          <button className="btn" onClick={() => setLinkOpen(true)} aria-label="Link a Drive or MEGA folder">
+            <ILink /> <span className="hide-sm">Link folder</span>
+          </button>
+          <AddButton onFiles={onFiles} />
+        </div>
       </div>
+
+      {sources.length > 0 && (
+        <div className="sources">
+          {sources.map((s) => (
+            <div key={s.id} className="source">
+              <ICloud />
+              <div className="src-name">
+                <b>{s.name}</b>
+                <span>
+                  {sourceLabel(s.kind)}, {s.count} book{s.count === 1 ? '' : 's'}
+                </span>
+              </div>
+              <button className="round sm" onClick={() => onSync(s)} aria-label={`Check ${s.name} for new books`} title="Check for new books">
+                <IRefresh />
+              </button>
+              <button className="round sm" onClick={() => onUnlink(s)} aria-label={`Unlink ${s.name}`} title="Unlink">
+                <IX />
+              </button>
+            </div>
+          ))}
+          {linking && !linking.error && !linkOpen && (
+            <p className="status-line">
+              <i className="spin" /> {linking.msg}
+            </p>
+          )}
+        </div>
+      )}
+      {linkOpen && <LinkSheet linking={linking} setLinking={setLinking} onLink={onLink} onClose={() => (setLinkOpen(false), setLinking(null))} />}
 
       <div className="shelf">
         {loading && (
@@ -148,15 +243,22 @@ export default function Library({ metas, loading, onFiles, onOpen, onDelete, onT
                   </span>
                 )}
                 {m.shared && <span className="tile-shared" title="Shared with the community" />}
+                {m.remote && !m.fetched && (
+                  <span className="tile-cloud" title={`In ${sourceLabel(m.remote.kind)}. Fetched when you open it.`}>
+                    <ICloud />
+                  </span>
+                )}
               </button>
               <div className="tile-row">
                 <div className="tile-title">{m.title}</div>
                 <button className="tile-more" onClick={() => setMenu(menu === m.id ? null : m.id)} aria-label={`Options for ${m.title}`} aria-haspopup="menu">
                   <IDots />
                 </button>
-                {menu === m.id && <BookMenu m={m} onToggleShare={onToggleShare} onDelete={onDelete} onClose={() => setMenu(null)} />}
+                {menu === m.id && <BookMenu m={m} onToggleShare={onToggleShare} onDelete={onDelete} onFreeUp={onFreeUp} onClose={() => setMenu(null)} />}
               </div>
-              <div className="tile-sub">{pct > 0 ? `${Math.floor(pct)}% read` : `${m.chapterCount} chapters, ${m.type?.toUpperCase()}`}</div>
+              <div className="tile-sub">
+                {pct > 0 ? `${Math.floor(pct)}% read` : m.remote && !m.fetched ? `${m.type?.toUpperCase()} in ${sourceLabel(m.remote.kind)}` : `${m.chapterCount} chapters, ${m.type?.toUpperCase()}`}
+              </div>
             </div>
           );
         })}

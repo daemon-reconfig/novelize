@@ -36,3 +36,8 @@ export const ILogo = () => (
     <rect x="17" y="3" width="3" height="17" rx="1.5" fill="currentColor" opacity=".25" />
   </svg>
 );
+export const ILink = () => <P d={<><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" /></>} />;
+export const ICloud = () => <P d={<path d="M17.5 19H8a6 6 0 1 1 5.7-7.9A4.5 4.5 0 1 1 17.5 19z" />} />;
+export const IRefresh = () => <P d={<><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8" /><path d="M21 3v5h-5" /></>} />;
+export const ISpark = () => <P d={<><path d="M12 3v4M12 17v4M3 12h4M17 12h4" /><path d="m6 6 2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6" /></>} />;
+export const ISend = () => <P d={<path d="m22 2-7 20-4-9-9-4z" />} />;

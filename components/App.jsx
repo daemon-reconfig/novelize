@@ -2,17 +2,26 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import * as store from '@/lib/store';
 import { applySettings, loadSettings, saveSettings } from '@/lib/settings';
-import { detectType, hashFile, makeThumb, parseFile, BASE } from '@/lib/parsers';
+import { BASE } from '@/lib/parsers';
+import { ingestFile, evict } from '@/lib/ingest';
+import { listSource, loadSources, parseLink, remoteId, saveSources, sourceLabel } from '@/lib/remote';
 import { Community as CommunityNet } from '@/lib/p2p';
 import Library from './Library';
 import Community from './Community';
 import Reader from './Reader';
+import Ask from './Ask';
 import { ILogo } from './Icons';
 
 function parseHash() {
-  const h = location.hash.replace(/^#\/?/, '');
-  if (h.startsWith('read/')) return { view: 'read', id: decodeURIComponent(h.slice(5)) };
+  const raw = location.hash.replace(/^#\/?/, '');
+  const [h, qs] = raw.split('?');
+  const q = new URLSearchParams(qs || '');
+  if (h.startsWith('read/')) {
+    const jump = q.has('ch') ? { ch: +q.get('ch'), b: +(q.get('b') ?? -1) } : null;
+    return { view: 'read', id: decodeURIComponent(h.slice(5)), jump };
+  }
   if (h.startsWith('community')) return { view: 'community' };
+  if (h.startsWith('ask')) return { view: 'ask', scope: h.slice(4) ? decodeURIComponent(h.slice(4)) : null };
   return { view: 'library' };
 }
 
@@ -25,7 +34,9 @@ export default function App() {
       return n;
     });
   }, []);
-  useEffect(() => applySettings(settings), [settings]);
+  useEffect(() => {
+    applySettings(settings);
+  }, [settings]);
 
   const [route, setRoute] = useState(parseHash);
   useEffect(() => {
@@ -38,6 +49,7 @@ export default function App() {
   };
 
   const [metas, setMetas] = useState([]);
+  const [chat, setChat] = useState([]);
   const refresh = useCallback(async () => {
     const all = await store.all('meta');
     all.sort((a, b) => (b.lastRead || b.added) - (a.lastRead || a.added));
@@ -61,44 +73,14 @@ export default function App() {
   const [loading, setLoading] = useState(null);
   const importFile = useCallback(
     async (file, extra = {}) => {
-      const type = detectType(file);
-      if (!type) {
-        toast(`“${file.name}” isn’t a PDF, EPUB, TXT or HTML file.`);
-        return null;
-      }
       setLoading({ name: file.name, p: 0, msg: 'Checking…' });
       try {
-        const id = await hashFile(file);
-        if (await store.get('meta', id)) {
-          toast(`“${file.name}” is already on your shelf.`);
-          return id;
-        }
-        const book = await parseFile(file, (p, msg) => setLoading({ name: file.name, p, msg }));
-        const thumb = await makeThumb(book.cover);
-        const lengths = book.chapters.map((c) => c.blocks.reduce((x, b) => x + (b.x ? b.x.split(/\s+/).length : 0), 0));
-        const words = lengths.reduce((a, b) => a + b, 0);
-        await store.put('books', id, { id, chapters: book.chapters, images: book.images, file, fileName: file.name, fileType: file.type });
-        await store.put('meta', id, {
-          id,
-          title: book.title || file.name,
-          author: book.author || '',
-          cover: thumb,
-          type,
-          size: file.size,
-          words,
-          lengths,
-          chapterCount: book.chapters.length,
-          added: Date.now(),
-          lastRead: 0,
-          progress: { ch: 0, b: -1, pct: 0 },
-          shared: false,
-          terms: [],
-          ...extra,
-        });
-        return id;
+        const r = await ingestFile(file, { extra, onProgress: (p, msg) => setLoading({ name: file.name, p, msg }) });
+        if (r.existed) toast(`“${file.name}” is already on your shelf.`);
+        return r.id;
       } catch (e) {
         console.error(e);
-        toast(`Couldn't read “${file.name}”: ${e?.message || e}`);
+        toast(`Couldn’t read “${file.name}”: ${e?.message || e}`);
         return null;
       } finally {
         setLoading(null);
@@ -106,6 +88,80 @@ export default function App() {
     },
     [toast]
   );
+
+  /* ------------------------------ linked folders ------------------------------ */
+  const [sources, setSources] = useState(loadSources);
+  const [linking, setLinking] = useState(null); // {msg} | {error}
+  const syncSource = useCallback(
+    async (src) => {
+      setLinking({ msg: `Reading ${sourceLabel(src.kind)}…` });
+      try {
+        const res = await listSource(src, (msg) => setLinking({ msg }));
+        let added = 0;
+        for (const f of res.files) {
+          const id = remoteId(src.id, f.key);
+          if (await store.get('meta', id)) continue;
+          const ext = (f.name.match(/\.([^.]+)$/) || [])[1]?.toLowerCase() || '';
+          await store.put('meta', id, {
+            id,
+            title: f.unnamed ? 'Google Drive book' : f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' '),
+            author: '',
+            cover: null,
+            type: ext === 'htm' || ext === 'xhtml' ? 'html' : ext === 'md' ? 'txt' : ext,
+            size: f.size,
+            chapterCount: 0,
+            added: Date.now() + added,
+            lastRead: 0,
+            progress: { ch: 0, b: -1, pct: 0 },
+            shared: false,
+            terms: [],
+            fetched: false,
+            sourceId: src.id,
+            remote: { kind: src.kind, url: src.url, name: f.name, path: f.path, ref: { ...f.ref, resourceKey: src.resourceKey || undefined } },
+          });
+          added++;
+        }
+        const next = { ...src, name: res.name || src.name, count: res.files.length, synced: Date.now() };
+        setSources((list) => {
+          const l = [...list.filter((x) => x.id !== src.id), next];
+          saveSources(l);
+          return l;
+        });
+        await refresh();
+        setLinking(null);
+        toast(res.files.length ? `${added ? `Added ${added} book${added === 1 ? '' : 's'}` : 'Already up to date'} from “${next.name}”.` : `No PDF, EPUB or TXT files in “${next.name}”.`);
+        return true;
+      } catch (e) {
+        setLinking({ error: e?.message || String(e) });
+        return false;
+      }
+    },
+    [refresh, toast]
+  );
+  const linkFolder = async (raw) => {
+    const p = parseLink(raw);
+    if (!p) return setLinking({ error: 'Paste a Google Drive folder link or a MEGA folder link.' });
+    const key = p.folderId || p.fileId || p.url.replace(/^https?:\/\//, '');
+    const id = (p.kind.startsWith('gdrive') ? 'g' : 'm') + Math.abs([...key].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7)).toString(36);
+    const existing = sources.find((s) => s.id === id);
+    return syncSource(existing || { ...p, id, name: sourceLabel(p.kind), count: 0 });
+  };
+  const unlinkSource = async (src) => {
+    for (const m of metas) if (m.sourceId === src.id && !m.fetched) await store.deleteBook(m.id);
+    setSources((list) => {
+      const l = list.filter((x) => x.id !== src.id);
+      saveSources(l);
+      return l;
+    });
+    await refresh();
+    toast(`Unlinked “${src.name}”. Books you already opened stay on your shelf.`);
+  };
+  const freeUp = async (id) => {
+    const m = await evict(id);
+    await refresh();
+    toast(`Removed the stored copy of “${m.title}”. It will be fetched again when you open it.`);
+  };
+
   const onFiles = async (files) => {
     let last = null;
     for (const f of files) last = (await importFile(f)) || last;
@@ -119,7 +175,7 @@ export default function App() {
   const commRef = useRef(null);
   const publish = useCallback(async (c, list) => {
     if (!c) return;
-    const shared = list.filter((m) => m.shared).map((m) => ({ id: m.id, title: m.title, author: m.author, size: m.size, chapters: m.chapterCount, type: m.type, thumb: m.cover && m.cover.length < 12000 ? m.cover : null }));
+    const shared = list.filter((m) => m.shared && m.fetched !== false).map((m) => ({ id: m.hash || m.id, title: m.title, author: m.author, size: m.size, chapters: m.chapterCount, type: m.type, thumb: m.cover && m.cover.length < 12000 ? m.cover : null }));
     await c.publish(settings.nick || 'Anonymous reader', shared);
   }, [settings.nick]);
   useEffect(() => {
@@ -132,9 +188,9 @@ export default function App() {
       password,
       name: settings.nick,
       getSharedFile: async (id) => {
-        const m = await store.get('meta', id);
+        const m = (await store.get('meta', id)) || (await store.all('meta')).find((x) => x.hash === id);
         if (!m?.shared) return null;
-        const b = await store.get('books', id);
+        const b = await store.get('books', m.id);
         return b?.file || null;
       },
     });
@@ -220,7 +276,7 @@ export default function App() {
   return (
     <>
       {route.view === 'read' ? (
-        <Reader key={route.id} id={route.id} settings={settings} setSettings={setSettings} onExit={() => nav('/')} toast={toast} onMetaChange={refresh} />
+        <Reader key={route.id + (route.jump ? `@${route.jump.ch}.${route.jump.b}` : '')} id={route.id} jump={route.jump} onAsk={(id) => nav('/ask/' + encodeURIComponent(id))} settings={settings} setSettings={setSettings} onExit={() => nav('/')} toast={toast} onMetaChange={refresh} />
       ) : (
         <div className="lib">
           <header className="masthead">
@@ -232,13 +288,25 @@ export default function App() {
               <a href="#/" className={route.view === 'library' ? 'on' : ''} aria-current={route.view === 'library' ? 'page' : undefined}>
                 Shelf
               </a>
+              <a href="#/ask" className={route.view === 'ask' ? 'on' : ''} aria-current={route.view === 'ask' ? 'page' : undefined}>
+                Ask
+              </a>
               <a href="#/community" className={route.view === 'community' ? 'on' : ''} aria-current={route.view === 'community' ? 'page' : undefined}>
                 Community
                 {comm && <span className={'dot ' + comm.status} title={comm.status === 'online' ? 'You are online' : comm.status} />}
               </a>
             </nav>
           </header>
-          {route.view === 'community' ? (
+          {route.view === 'ask' ? (
+            <Ask
+              metas={metas}
+              scope={route.scope}
+              setScope={(id) => nav(id ? '/ask/' + encodeURIComponent(id) : '/ask')}
+              chat={chat}
+              setChat={setChat}
+              onCite={(id, ch, b) => nav(`/read/${encodeURIComponent(id)}?ch=${ch}&b=${b}`)}
+            />
+          ) : route.view === 'community' ? (
             <Community
               comm={comm}
               tick={tick}
@@ -260,6 +328,13 @@ export default function App() {
               onToggleShare={toggleShare}
               communityOn={!!comm}
               onCommunity={() => nav('/community')}
+              sources={sources}
+              linking={linking}
+              setLinking={setLinking}
+              onLink={linkFolder}
+              onSync={syncSource}
+              onUnlink={unlinkSource}
+              onFreeUp={freeUp}
             />
           )}
         </div>

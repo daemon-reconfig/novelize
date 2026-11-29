@@ -10,7 +10,7 @@ export default function Community({ comm, tick, metas, settings, setSettings, on
   const [password, setPassword] = useState('');
   const [q, setQ] = useState('');
   const [dl, setDl] = useState({});
-  const owned = useMemo(() => new Set(metas.map((m) => m.id)), [metas]);
+  const owned = useMemo(() => new Map(metas.flatMap((m) => [[m.id, m.id], [m.hash, m.id]]).filter(([k]) => k)), [metas]);
   const sharedCount = metas.filter((m) => m.shared).length;
   const books = useMemo(() => (comm ? comm.listBooks() : []), [comm, tick]); // eslint-disable-line
   const filtered = q.trim() ? books.filter((b) => (b.title + ' ' + (b.author || '')).toLowerCase().includes(q.toLowerCase())) : books;
@@ -118,7 +118,7 @@ export default function Community({ comm, tick, metas, settings, setSettings, on
                 {fmtSize(b.size)}, lent by {b.sources.length > 1 ? `${b.sources.length} readers` : b.sources[0].name}
               </div>
               {have ? (
-                <button className="btn sm" onClick={() => onOpen(b.id)}>
+                <button className="btn sm" onClick={() => onOpen(owned.get(b.id))}>
                   Open
                 </button>
               ) : (

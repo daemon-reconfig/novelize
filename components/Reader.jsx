@@ -4,7 +4,9 @@ import * as store from '@/lib/store';
 import { Engine } from '@/lib/engine';
 import { applySettings } from '@/lib/settings';
 import { translateTexts } from '@/lib/translate';
-import { IBack, IChevL, IChevR, IEdit, IGlobe, IList, IMore, ISpeaker, IType } from './Icons';
+import { materialize } from '@/lib/ingest';
+import { sourceLabel } from '@/lib/remote';
+import { IBack, IChevL, IChevR, IEdit, IGlobe, IList, IMore, ISpark, ISpeaker, IType } from './Icons';
 import { DisplayPanel, TranslatePanel, ListenPanel, MorePanel } from './Panels';
 import Ribbon from './Ribbon';
 import { TocModal, TermsModal } from './Modals';
@@ -15,7 +17,7 @@ function shortTitle(t = '', ch) {
   return m && m[2] && +m[1] === ch + 1 ? m[2] : t;
 }
 
-export default function Reader({ id, settings, setSettings, onExit, toast, onMetaChange }) {
+export default function Reader({ id, jump, onAsk, settings, setSettings, onExit, toast, onMetaChange }) {
   const rootRef = useRef(null);
   const flowRef = useRef(null);
   const pagerRef = useRef(null);
@@ -32,6 +34,7 @@ export default function Reader({ id, settings, setSettings, onExit, toast, onMet
   const [bulk, setBulk] = useState(null);
   const [sel, setSel] = useState(null);
   const [speaking, setSpeaking] = useState(false);
+  const [fetching, setFetching] = useState(null);
   const trMem = useRef(new Map());
   const trInflight = useRef(new Map());
   const sRef = useRef(settings);
@@ -47,8 +50,25 @@ export default function Reader({ id, settings, setSettings, onExit, toast, onMet
   useEffect(() => {
     let alive = true;
     (async () => {
-      const [b, m] = await Promise.all([store.get('books', id), store.get('meta', id)]);
+      let [b, m] = await Promise.all([store.get('books', id), store.get('meta', id)]);
       if (!alive) return;
+      if (!b && m?.remote) {
+        setFetching({ stage: 'fetch', p: 0, title: m.title, where: m.remote.kind });
+        try {
+          const r = await materialize(m, (st) => alive && setFetching((f) => ({ ...f, ...st })));
+          m = r.meta;
+          b = await store.get('books', id);
+          onMetaChange?.();
+        } catch (e) {
+          if (!alive) return;
+          setFetching(null);
+          toast(e?.message || String(e));
+          onExit();
+          return;
+        }
+        if (!alive) return;
+        setFetching(null);
+      }
       if (!b || !m) {
         toast('That book is not in your library.');
         onExit();
@@ -163,8 +183,16 @@ export default function Reader({ id, settings, setSettings, onExit, toast, onMet
     e.mode = sRef.current.mode;
     e.setBook(book);
     e.setTerms(meta.terms || []);
-    const p = meta.progress || {};
+    const p = jump && jump.ch >= 0 && jump.ch < book.chapters.length ? jump : meta.progress || {};
     e.open(p.ch || 0, p.b ?? -1);
+    if (jump) {
+      // highlight the cited passage briefly
+      setTimeout(() => {
+        const el = document.querySelector(`.chap[data-ch="${jump.ch}"] [data-b="${jump.b}"]`);
+        el?.classList.add('cited');
+        setTimeout(() => el?.classList.remove('cited'), 2600);
+      }, 300);
+    }
     return () => {
       e.destroy();
       engineRef.current = null;
@@ -364,10 +392,12 @@ export default function Reader({ id, settings, setSettings, onExit, toast, onMet
     ['translate', 'Translate', <IGlobe key="i" />],
     ['glossary', 'Glossary', <IEdit key="i" />],
     ['listen', speaking ? 'Reading' : 'Listen', <ISpeaker key="i" />],
+    ['ask', 'Ask', <ISpark key="i" />],
     ['more', 'More', <IMore key="i" />],
   ];
   const pickTool = (k) => {
     if (k === 'glossary') return setModal({ type: 'terms' });
+    if (k === 'ask') return onAsk?.(id);
     setPanel((p) => (p === k ? null : k));
   };
 
@@ -381,7 +411,23 @@ export default function Reader({ id, settings, setSettings, onExit, toast, onMet
       <div id="dim" />
       {settings.progressBar && book && <div id="progress" style={{ width: `${Math.min(100, pos.pct || 0)}%` }} />}
 
-      {!book && <div className="opening">Opening…</div>}
+      {!book && !fetching && <div className="opening">Opening…</div>}
+      {fetching && (
+        <div className="fetching" role="status">
+          <div>
+            <h2>{fetching.title}</h2>
+            <p>
+              {fetching.stage === 'fetch'
+                ? `Fetching from ${sourceLabel(fetching.where)}${fetching.bytes ? `, ${(fetching.bytes / 1048576).toFixed(1)} MB` : '…'}`
+                : fetching.msg || 'Turning it into a readable book…'}
+            </p>
+            <div className="bar">
+              <i style={{ width: `${Math.round((fetching.p || 0) * 100)}%` }} />
+            </div>
+            <p>This happens once. After that the book is on this device and opens instantly, even offline.</p>
+          </div>
+        </div>
+      )}
 
       {(trBusy || bulk) && (
         <div id="pill" className="ui-layer" role="status">
